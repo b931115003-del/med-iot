@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>居家醫療物聯網模擬測試台</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f2f5f8; color: #2c3e50; margin: 0; padding: 16px; min-height: 100vh; }
+    body.alert-mode { animation: flash-bg 0.7s infinite alternate; }
+    @keyframes flash-bg { from { background: #ffe0e0; } to { background: #ff5252; } }
+    .wrap { max-width: 900px; margin: 0 auto; }
+    .top { background: #fff; padding: 14px 18px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 16px; }
+    .pill { background: #e3f2fd; color: #1565c0; padding: 6px 12px; border-radius: 20px; font-size: 13px; font-weight: bold; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+    .box { background: #fff; padding: 20px; border-radius: 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.05); }
+    h2 { margin: 0 0 12px; font-size: 1.15rem; }
+    .sim-btn { width: 100%; padding: 12px; margin-bottom: 10px; border: none; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; color: #fff; }
+    .btn-timer { background: #8e44ad; }
+    .btn-ok { background: #27ae60; }
+    .btn-warn { background: #e67e22; }
+    .btn-danger { background: #e74c3c; }
+    .btn-snd { background: #3498db; }
+    .btn-snd.on { background: #2ecc71; }
+    .btn-clr { background: #7f8c8d; }
+    .timer-box { background: #f5eef8; border: 1px solid #d7bde2; color: #5b2c6f; padding: 10px 12px; border-radius: 10px; font-size: 14px; font-weight: bold; margin-bottom: 12px; text-align: center; }
+    .state-card { padding: 16px; border-radius: 10px; background: #eafaf1; border: 2px solid #2ecc71; margin-bottom: 14px; }
+    .state-card.warn { background: #fdedec; border-color: #e74c3c; }
+    .row-btns { display: flex; gap: 10px; }
+    .row-btns button { flex: 1; margin-bottom: 0; }
+    .log { margin-top: 14px; background: #263238; color: #eceff1; padding: 10px; border-radius: 8px; font-family: monospace; font-size: 12px; height: 130px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <strong>🩺 居家醫療物聯網模擬測試台（免硬體）</strong>
+      <div style="font-size:12px;color:#666;">推播頻道：<code>home_sos_alert_9527</code></div>
+    </div>
+    <div id="mqttState" class="pill">連線中...</div>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <h2>🧪 感測器情境模擬器</h2>
+      <div id="countdownBox" class="timer-box">⏳ 尚未啟動服藥倒數計時</div>
+      <button type="button" class="sim-btn btn-timer" onclick="startMedCountdown(10)">⏳ 啟動 10 秒服藥倒數</button>
+      <button type="button" class="sim-btn btn-ok" onclick="medTaken()">💊 模擬：藥盒已打開（準時服藥）</button>
+      <button type="button" class="sim-btn btn-warn" onclick="sendEvent('MED_MISSED', '智慧藥盒', '服藥時間已過 30 分鐘仍未開盒', true)">⏰ 模擬：逾時未服藥（觸發提醒）</button>
+      <button type="button" class="sim-btn btn-danger" onclick="sendEvent('BATH_LONG', '一樓浴室', '浴室內停留超過 20 分鐘未離開', true)">🚿 模擬：浴室久留異常（觸發警報）</button>
+    </div>
+
+    <div class="box">
+      <h2>🖥️ 照護監控看板</h2>
+      <div id="stateCard" class="state-card">
+        <div id="stateTitle" style="font-size:19px;font-weight:bold;color:#1e8449;">✅ 照護狀態正常</div>
+        <div id="stateDesc" style="font-size:14px;color:#444;margin-top:6px;">等待感測器事件或模擬測試</div>
+      </div>
+      <div class="row-btns">
+        <button type="button" id="sndBtn" class="sim-btn btn-snd" onclick="enableSound()">🔊 啟用警報音效</button>
+        <button type="button" class="sim-btn btn-clr" onclick="clearAlert()">解除警報</button>
+      </div>
+      <div id="logBox" class="log"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var ntfyChannel = 'home_sos_alert_9527';
+  var mqttChannel = 'home/med_iot/demo_888';
+  var clientId = 'med_sim_' + Math.random().toString(16).substr(2, 6);
+  var actx = null, sirenTimer = null, mqttClient = null;
+  var countdownInterval = null, remainingSec = 0;
+
+  function addLog(text) {
+    var box = document.getElementById('logBox');
+    var now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+    box.innerHTML += '[' + now + '] ' + text + '<br>';
+    box.scrollTop = box.scrollHeight;
+  }
+  addLog('✅ 軟體模擬系統（含 10 秒服藥倒數）已啟動');
+
+  function stopCountdown(msg) {
+    if (countdownInterval) {
+      clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+    remainingSec = 0;
+    document.getElementById('countdownBox').textContent = msg || '⏳ 尚未啟動服藥倒數計時';
+  }
+
+  function startMedCountdown(sec) {
+    stopCountdown();
+    remainingSec = sec;
+    var box = document.getElementById('countdownBox');
+    box.textContent = '⏳ 服藥倒數中：剩餘 ' + remainingSec + ' 秒（時間到未開盒將自動警示）';
+    addLog('⏳ 已啟動 ' + sec + ' 秒服藥倒數計時');
+
+    countdownInterval = setInterval(function() {
+      remainingSec--;
+      if (remainingSec > 0) {
+        box.textContent = '⏳ 服藥倒數中：剩餘 ' + remainingSec + ' 秒（時間到未開盒將自動警示）';
+      } else {
+        stopCountdown('⚠️ 倒數已結束：逾時未開盒！');
+        addLog('⚠️ 服藥倒數歸零且未開盒，自動觸發逾時警示');
+        sendEvent('MED_MISSED', '智慧藥盒', '服藥倒數時間到仍未開盒', true);
+      }
+    }, 1000);
+  }
+
+  function medTaken() {
+    var wasCounting = countdownInterval !== null;
+    stopCountdown('✅ 本次已準時開盒服藥');
+    sendEvent(
+      'MED_TAKEN',
+      '智慧藥盒',
+      wasCounting ? '倒數結束前已開盒，完成準時服藥' : '已完成本次服藥開蓋打卡',
+      false
+    );
+  }
+
+  function playTone(freq, sec) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!actx && AC) actx = new AC();
+    if (!actx) return;
+    if (actx.state === 'suspended') actx.resume();
+    var osc = actx.createOscillator(), gain = actx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.35, actx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + sec);
+    osc.connect(gain); gain.connect(actx.destination);
+    osc.start(); osc.stop(actx.currentTime + sec);
+  }
+
+  function enableSound() {
+    playTone(880, 0.25);
+    var btn = document.getElementById('sndBtn');
+    btn.textContent = '🔊 警報音效已就緒';
+    btn.classList.add('on');
+    addLog('🔊 音效已啟用');
+  }
+
+  function applyUI(device, detail, isAlert, timeStr) {
+    var card = document.getElementById('stateCard');
+    var title = document.getElementById('stateTitle');
+    var desc = document.getElementById('stateDesc');
+    if (isAlert) {
+      document.body.classList.add('alert-mode');
+      card.classList.add('warn');
+      title.textContent = '🚨 照護異常警示！';
+      title.style.color = '#c0392b';
+      desc.innerHTML = '<b>' + device + '</b>：' + detail + '（' + timeStr + '）';
+      if (!sirenTimer) {
+        var toggle = true;
+        sirenTimer = setInterval(function() { playTone(toggle ? 960 : 720, 0.35); toggle = !toggle; }, 400);
+      }
+    } else {
+      document.body.classList.remove('alert-mode');
+      card.classList.remove('warn');
+      title.textContent = '✅ 照護狀態正常';
+      title.style.color = '#1e8449';
+      desc.innerHTML = '<b>' + device + '</b>：' + detail + '（' + timeStr + '）';
+      if (sirenTimer) { clearInterval(sirenTimer); sirenTimer = null; }
+    }
+  }
+
+  function sendEvent(code, device, detail, isAlert) {
+    var now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+    applyUI(device, detail, isAlert, now);
+    addLog('📤 事件 [' + code + ']：' + detail);
+
+    if (mqttClient && mqttClient.connected) {
+      mqttClient.publish(mqttChannel, JSON.stringify({ code: code, device: device, detail: detail, isAlert: isAlert, time: now }), { qos: 1, retain: true });
+    }
+
+    if (isAlert) {
+      fetch('https://ntfy.sh/' + ntfyChannel, {
+        method: 'POST',
+        body: '🚨 ' + device + '：' + detail + '（' + now + '）',
+        headers: { 'Title': 'Home Health Alert', 'Priority': 'urgent' }
+      }).then(function() {
+        addLog('📲 已發送手機推播通知');
+      }).catch(function() {
+        fetch('https://ntfy.sh/' + ntfyChannel, { method: 'POST', mode: 'no-cors', body: '🚨 ' + device + '：' + detail });
+        addLog('📲 已送出手機推播（相容模式）');
+      });
+    }
+  }
+
+  function clearAlert() {
+    stopCountdown();
+    var now = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+    applyUI('系統狀態', '已手動解除警示', false, now);
+    addLog('✅ 警示已解除');
+    if (mqttClient && mqttClient.connected) {
+      mqttClient.publish(mqttChannel, JSON.stringify({ code: 'CLEARED', device: '系統狀態', detail: '已手動解除警示', isAlert: false, time: now }), { qos: 1, retain: true });
+    }
+  }
+
+  var lib = document.createElement('script');
+  lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js';
+  lib.onload = function() {
+    if (typeof mqtt === 'undefined') return;
+    mqttClient = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', { clientId: clientId, protocolVersion: 4, clean: true });
+    mqttClient.on('connect', function() {
+      document.getElementById('mqttState').textContent = '已連線至即時看板';
+      mqttClient.subscribe(mqttChannel, { qos: 1 });
+      addLog('🌐 MQTT 同步通道已連線');
+    });
+    mqttClient.on('message', function(topic, msg) {
+      if (topic === mqttChannel) {
+        try {
+          var d = JSON.parse(msg.toString());
+          applyUI(d.device, d.detail, d.isAlert, d.time);
+        } catch (e) {}
+      }
+    });
+  };
+  document.head.appendChild(lib);
+</script>
+</body>
+</html>
