@@ -1,0 +1,18 @@
+name: 每日定時服藥提醒
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 台灣時間 08:00、12:00、18:00（減 8 小時後為 UTC 00:00、04:00、10:00）
+    - cron: '0 0,4,10 * * *'
+
+jobs:
+  send-med-reminder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 發送 ntfy 服藥推播通知
+        run: |
+          curl -H "Title: Medication Reminder" \
+               -H "Priority: high" \
+               -d "💊 該吃藥囉！請記得按時服用早／午／晚餐藥物。" \
+               https://ntfy.sh/home_sos_alert_9527
