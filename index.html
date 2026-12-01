@@ -37,7 +37,7 @@
   <div class="top">
     <div>
       <strong>🩺 居家醫療物聯網模擬測試台（免硬體）</strong>
-      <div style="font-size:12px;color:#666;">推播頻道：<code>home_sos_alert_9527</code></div>
+      <div style="font-size:12px;color:#666;">推播頻道：<code>home_sos_alert_9527</code>（服藥手機推播已停用）</div>
     </div>
     <div id="mqttState" class="pill">連線中...</div>
   </div>
@@ -80,7 +80,7 @@
     box.innerHTML += '[' + now + '] ' + text + '<br>';
     box.scrollTop = box.scrollHeight;
   }
-  addLog('✅ 軟體模擬系統（含 10 秒服藥倒數）已啟動');
+  addLog('✅ 軟體模擬系統（含 10 秒服藥倒數）已啟動；服藥手機推播已停用');
 
   function stopCountdown(msg) {
     if (countdownInterval) {
@@ -104,7 +104,7 @@
         box.textContent = '⏳ 服藥倒數中：剩餘 ' + remainingSec + ' 秒（時間到未開盒將自動警示）';
       } else {
         stopCountdown('⚠️ 倒數已結束：逾時未開盒！');
-        addLog('⚠️ 服藥倒數歸零且未開盒，自動觸發逾時警示');
+        addLog('⚠️ 服藥倒數歸零且未開盒，觸發畫面警示（不送手機推播）');
         sendEvent('MED_MISSED', '智慧藥盒', '服藥倒數時間到仍未開盒', true);
       }
     }, 1000);
@@ -174,6 +174,12 @@
 
     if (mqttClient && mqttClient.connected) {
       mqttClient.publish(mqttChannel, JSON.stringify({ code: code, device: device, detail: detail, isAlert: isAlert, time: now }), { qos: 1, retain: true });
+    }
+
+    var isMedicationEvent = (code === 'MED_MISSED' || code === 'MED_TAKEN');
+    if (isAlert && isMedicationEvent) {
+      addLog('🔕 服藥事件已停用手機推播（畫面與看板照常顯示）');
+      return;
     }
 
     if (isAlert) {
